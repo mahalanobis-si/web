@@ -482,10 +482,9 @@ const whenVisible = (element, fn, threshold = .2) =>
   const ROWS = 6, ROW_PITCH = 36.7;
   const TILE = 32, GHOST = 26;                      // tile sizes: bright, dim
   const BLOCK = ((ROWS - 1) * ROW_PITCH + TILE) / 2; // half the height of the tile block
-  // Beam lanes, -1 (top) to 1 (bottom). They start as wide as the tile block, then narrow
+  // Beam lanes, -1 (top) to 1 (bottom). They stay level up to the ellipse
   const LANES = [-.97, -.87, -.76, -.68, -.56, -.37, -.31, -.11, 0, .32, .46, .55, .65, .73, .86, 1];
-  const LANE_START = BLOCK - 3;                     // half-spread at the tiles
-  const LANE_END = BLOCK * .66;                     // half-spread at the ellipse
+  const LANE_SPREAD = BLOCK * .9;                   // half-spread; under 1 so the outer beams still hit the ellipse
 
   const canvas = document.querySelector('.flood__canvas');
   const stage = canvas.parentElement;
@@ -542,8 +541,8 @@ const whenVisible = (element, fn, threshold = .2) =>
   const envelope = u => u <= 0 || u >= 1 ? 0 : smooth(0, .75, u) * smooth(1, .86, u);
 
   /* ---------- Geometry ---------- */
-  const laneY = (lane, x) =>
-    cy + LANES[lane] * (LANE_START + (LANE_END - LANE_START) * smooth(Math.max(hubL * .3, 130), hubL * .88, x));
+  // Beams run level from the tiles to the ellipse
+  const laneY = lane => cy + LANES[lane] * LANE_SPREAD;
 
   /* ---------- Icon faces (each rendered once per resize) ---------- */
   const mix = (a, b, k) => rgba(a.map((v, i) => v + (b[i] - v) * k), 1);
@@ -613,7 +612,7 @@ const whenVisible = (element, fn, threshold = .2) =>
   function launch(tile) {
     const y = (tile.row - (ROWS - 1) / 2) * ROW_PITCH;
     // One of the two nearest free lanes, or the next to clear if all are busy, so no beam is skipped
-    const all = LANES.map((_, i) => i), near = i => Math.abs(LANES[i] * LANE_START - y);
+    const all = LANES.map((_, i) => i), near = i => Math.abs(LANES[i] * LANE_SPREAD - y);
     const free = all.filter(i => laneFree[i] <= 0).sort((a, b) => near(a) - near(b));
     const lane = free.length ? pick(free.slice(0, 2)) : all.reduce((a, b) => laneFree[b] < laneFree[a] ? b : a);
     const len = rand(...CONFIG.beamLength) * Math.min(1, hubL / 360);
@@ -643,14 +642,14 @@ const whenVisible = (element, fn, threshold = .2) =>
   }
 
   function drawBeam(b) {
-    const tail = b.head - b.len, ly = laneY(b.lane, hubL);
+    const tail = b.head - b.len, ly = laneY(b.lane);
     const xIn = hubX + crossing(ly - cy)[0];
     // The ellipse acts as a lens: a slight bend going in, a stronger one coming out
     const yBack = cy + (ly - cy) * .84, xBack = hubX + crossing(yBack - cy)[1];
     const dotX = hubX + dotDX, dotY = cy + dotDY;
 
     // 1. Tile → ellipse
-    const y = x => laneY(b.lane, x);
+    const y = () => ly;
     const fadeIn = x => (.12 + .73 * smooth(hubL * .15, hubL * .85, x)) * smooth(b.start, b.start + 70, x);
     const z = Math.min(xIn, b.head);
     strokeBeam(b, Math.max(b.start, tail), z, tail, b.len, y, fadeIn, 1.4);
