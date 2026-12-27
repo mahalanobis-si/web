@@ -854,24 +854,21 @@ const whenVisible = (element, fn, threshold = .2) =>
       ctx.stroke();
     }
 
-    // Distance line and pulsing outlier
-    const po = ease((T - 1.8) / .9);
-    if (po <= 0) return;
+    // Distance line and pulsing outlier, shown from the first frame
     const ox = OX * k, oy = OY * k, rad = k * 1.15;
-    ctx.globalAlpha = po;
     ctx.strokeStyle = 'rgba(255,180,107,.55)';
     ctx.lineWidth = 1;
     ctx.setLineDash([3, 4]);
-    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + (ox - cx) * po, cy + (oy - cy) * po); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(ox, oy); ctx.stroke();
     ctx.setLineDash([]);
     ctx.strokeStyle = AMBER;
     ctx.lineWidth = 1.2;
     for (let j = 0; j < 2; j++) {
       const ph = (T * .42 + j * .5) % 1;
-      ctx.globalAlpha = po * (1 - ph) * .55;
+      ctx.globalAlpha = (1 - ph) * .55;
       ctx.beginPath(); ctx.arc(ox, oy, rad * (1 + ph * 2.6), 0, TAU); ctx.stroke();
     }
-    ctx.globalAlpha = po;
+    ctx.globalAlpha = 1;
     const glow = ctx.createRadialGradient(ox, oy, 0, ox, oy, rad * 3);
     glow.addColorStop(0, 'rgba(255,180,107,.35)');
     glow.addColorStop(1, 'rgba(255,180,107,0)');
