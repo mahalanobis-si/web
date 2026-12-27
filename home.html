@@ -483,7 +483,8 @@ const whenVisible = (element, fn, threshold = .2) =>
   const TILE = 32, GHOST = 26;                      // tile sizes: bright, dim
   const BLOCK = ((ROWS - 1) * ROW_PITCH + TILE) / 2; // half the height of the tile block
   // Beam lanes, -1 (top) to 1 (bottom). They stay level up to the ellipse
-  const LANES = [-.97, -.87, -.76, -.68, -.56, -.37, -.31, -.11, 0, .32, .46, .55, .65, .73, .86, 1];
+  const LANES = [-.98, -.91, -.83, -.77, -.68, -.61, -.55, -.46, -.39, -.3, -.24, -.16, -.07, 0,
+    .08, .15, .24, .3, .39, .45, .54, .62, .68, .77, .84, .92, 1];
   const LANE_SPREAD = BLOCK * .9;                   // half-spread; under 1 so the outer beams still hit the ellipse
 
   const canvas = document.querySelector('.flood__canvas');
@@ -587,7 +588,7 @@ const whenVisible = (element, fn, threshold = .2) =>
       t.t = 0;
       t.on = !t.on;
       t.dur = t.on ? rand(...CONFIG.tileLife) : rand(...CONFIG.tileGap);
-      if (!t.ghost) launch(t);                       // one beam as it appears, one as it dims
+      launch(t);                                     // every tile, bright or dim: one beam as it appears, one as it goes
     }
     t.k += ((t.on ? 1 : 0) - t.k) * (1 - Math.exp(-dt * 9));
   }
@@ -610,6 +611,7 @@ const whenVisible = (element, fn, threshold = .2) =>
 
   /* ---------- Beams ---------- */
   function launch(tile) {
+    const x = COLS[tile.col] + (tile.ghost ? GHOST_DX : 0);
     const y = (tile.row - (ROWS - 1) / 2) * ROW_PITCH;
     // One of the two nearest free lanes, or the next to clear if all are busy, so no beam is skipped
     const all = LANES.map((_, i) => i), near = i => Math.abs(LANES[i] * LANE_SPREAD - y);
@@ -618,7 +620,7 @@ const whenVisible = (element, fn, threshold = .2) =>
     const len = rand(...CONFIG.beamLength) * Math.min(1, hubL / 360);
     laneFree[lane] = len / CONFIG.speed + .1;
     beams.push({
-      lane, len, head: COLS[tile.col], start: COLS[tile.col],
+      lane, len, head: x, start: x,
       colors: palettes[iconIndex(tile)],               // the beam carries its icon's colour
       speed: CONFIG.speed * rand(.88, 1.15), power: rand(.75, 1)
     });
