@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>User interactions across datastores</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: #000; }
+  body { display: grid; place-items: center; overflow: hidden; }
+
+  /* Faint dot grid behind the graph, fading out from the centre */
+  .graph-stage { position: relative; display: grid; place-items: center; width: 100%; height: 100%; min-height: 320px; }
+  .graph-stage::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background-image: radial-gradient(rgba(255,255,255,.16) 1px, transparent 1.2px);
+    background-size: 14px 14px;
+    -webkit-mask-image: radial-gradient(567px at center, #000 0, rgba(0,0,0,.55) 45%, transparent 100%);
+            mask-image: radial-gradient(567px at center, #000 0, rgba(0,0,0,.55) 45%, transparent 100%);
+  }
+
+  /* The widget is a square; change --graph-size to resize it */
+  .graph { --graph-size: min(620px, 96vw, 96vh); position: relative; width: var(--graph-size); height: var(--graph-size); }
+  .graph canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+</style>
+</head>
+<body>
+<div class="graph-stage">
+  <div class="graph" id="graph" role="img" aria-label="A graph of data entities across HubSpot, Okta, Redis, Amplitude, Mixpanel, MongoDB, PostgreSQL, Stripe, GitHub and ServiceNow. Hover a node to trace the user interaction it belongs to."><canvas></canvas></div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  /* ---------- Settings ---------- */
+  const ACCENT = '#ff571a';
+  const HOP_MS = 267;          // time for the crawler to cross one edge
+  const HOLD_MS = 475;         // trail stays solid this long...
+  const TRAIL_MS = 1275;       // ...then fades until this age and disappears
+  const TRAIL_END = 0.28;      // opacity just before it disappears
+  const REST_MS = 2500;        // pause between crawls
+  const HOVER_REST_MS = 700;   // shorter pause while tracing a hovered interaction
+  const HIT_RADIUS = 22;       // px around a node that counts as a hover
+  const DIM = 0.3;             // brightness of everything else while hovering
+  const TITLE_FONT = '500 13px "Aeonik", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif';
+  const TAG_FONT = '500 11px "Aeonik", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif';
+  const META_FONT = '10px "JetBrains Mono", "Geist Mono", ui-monospace, Menlo, Consolas, monospace';
+
+  /* ---------- Data (coordinates live in a DESIGN x DESIGN square) ---------- */
+  const DESIGN = 604.8;
+
+  // One entity per row: x, y, opacity, store, kind, name, note
+  const NODES = [
+    [465.3,118.3,0.376,"HubSpot","Campaign","Spring office refresh","Brings in new leads"],
+    [77.2,396.0,0.42,"HubSpot","Campaign","Hybrid work webinar","Brings in new leads"],
+    [561.4,329.9,0.376,"HubSpot","Campaign","Partner referrals","Brings in new leads"],
+    [380.0,97.0,0.27,"HubSpot","Campaign","Design week booth","Brings in new leads"],
+    [85.9,308.9,0.33,"HubSpot","Campaign","Search ads, Q4","Brings in new leads"],
+    [308.4,344.0,0.21,"Okta","Group","Buyers","Grants access to the store"],
+    [177.8,291.6,0.29,"Okta","Group","Approvers","Grants access to the store"],
+    [352.0,122.2,0.235,"Okta","Group","Trial accounts","Grants access to the store"],
+    [488.9,324.3,0.353,"Okta","Group","Facilities admins","Grants access to the store"],
+    [220.2,329.1,0.325,"MongoDB","Catalog item","Standing desk","Listed in the catalog"],
+    [303.9,318.9,0.16,"MongoDB","Catalog item","Task chair","Listed in the catalog"],
+    [274.6,435.4,0.486,"MongoDB","Catalog item","Monitor arm","Listed in the catalog"],
+    [391.4,279.4,0.44,"MongoDB","Catalog item","Acoustic panel","Listed in the catalog"],
+    [360.0,278.0,0.42,"MongoDB","Catalog item","Desk lamp","Listed in the catalog"],
+    [165.7,400.6,0.424,"MongoDB","Catalog item","Meeting table","Listed in the catalog"],
+    [169.5,353.2,0.447,"Stripe","Price","Standard, card","Applied at checkout"],
+    [294.4,211.9,0.19,"Stripe","Price","Volume tier","Applied at checkout"],
+    [301.0,400.3,0.314,"Stripe","Price","Net 30 invoice","Applied at checkout"],
+    [500.1,228.2,0.286,"Stripe","Price","Annual plan","Applied at checkout"],
+    [338.0,231.5,0.165,"Stripe","Price","Education rate","Applied at checkout"],
+    [201.1,265.7,0.424,"ServiceNow","Service","Delivery","Owns post-sales support"],
+    [363.2,264.9,0.3,"ServiceNow","Service","Assembly","Owns post-sales support"],
+    [296.8,329.8,0.42,"ServiceNow","Service","Returns","Owns post-sales support"],
+    [325.1,317.4,0.5,"ServiceNow","Service","Warranty","Owns post-sales support"],
+    [363.5,356.9,0.745,"GitHub","Pull request","#1204 Create cart endpoint","Code behind POST /v1/carts"],
+    [177.5,338.4,0.224,"GitHub","Pull request","#1225 Keep carts for 30 days","Code behind POST /v1/carts"],
+    [199.0,167.0,0.55,"GitHub","Pull request","#1249 Edit cart quantities","Code behind PUT /v1/carts/items"],
+    [243.9,131.2,0.49,"GitHub","Pull request","#1280 Validate stock on edit","Code behind PUT /v1/carts/items"],
+    [312.0,249.3,0.58,"GitHub","Pull request","#1301 Create order endpoint","Code behind POST /v1/orders"],
+    [439.0,227.0,0.494,"GitHub","Pull request","#1322 Prevent duplicate orders","Code behind POST /v1/orders"],
+    [288.0,370.7,0.32,"GitHub","Pull request","#1345 Bulk order endpoint","Code behind POST /v1/orders/bulk"],
+    [312.2,465.2,0.243,"GitHub","Pull request","#1370 Split large shipments","Code behind POST /v1/orders/bulk"],
+    [317.9,211.2,0.41,"GitHub","Pull request","#1383 Card payments","Code behind POST /v1/payments"],
+    [297.1,189.4,0.23,"GitHub","Pull request","#1395 Retry failed charges","Code behind POST /v1/payments"],
+    [282.4,382.8,0.627,"GitHub","Pull request","#1418 Invoice payments","Code behind POST /v1/invoices"],
+    [352.8,425.6,0.224,"GitHub","Pull request","#1440 Add tax to invoices","Code behind POST /v1/invoices"],
+    [331.0,305.9,0.43,"GitHub","Pull request","#1467 Self-serve returns","Code behind POST /v1/returns"],
+    [286.2,269.3,0.33,"GitHub","Pull request","#1493 Refund on pickup","Code behind POST /v1/returns"],
+    [294.0,310.4,0.298,"GitHub","Pull request","#1505 Shipment tracking","Code behind GET /v1/shipments"],
+    [256.8,265.6,0.23,"GitHub","Pull request","#1515 Fix delivery estimates","Code behind GET /v1/shipments"],
+    [102.4,366.9,0.392,"HubSpot","Lead","Maya Okafor","Came from Search ads, Q4"],
+    [154.2,347.9,0.28,"Okta","Identity","m.okafor@example.com","Signed in through Okta"],
+    [88.4,288.0,0.467,"Redis","Session","sess_cad57a","Opened at sign-in"],
+    [138.8,211.1,0.26,"Amplitude","Click event","Clicked “Add to cart”","Calls PUT /v1/carts/items"],
+    [166.2,274.6,0.643,"MongoDB","Cart","Cart 6710","Updated by PUT /v1/carts/items"],
+    [119.6,333.6,0.263,"Amplitude","Click event","Clicked “Place order”","Calls POST /v1/orders/bulk"],
+    [164.6,340.1,0.39,"PostgreSQL","Order","Order 95710","Created by POST /v1/orders/bulk"],
+    [216.3,358.4,0.28,"Stripe","Payment","$4,409.00 payment","Charged by POST /v1/invoices"],
+    [183.0,303.7,0.157,"ServiceNow","Ticket","Delivery to wrong floor","Opened after delivery"],
+    [409.6,77.5,0.35,"HubSpot","Lead","Jonas Lindqvist","Came from Design week booth"],
+    [398.2,169.7,0.427,"Okta","Identity","j.lindqvist@example.com","Signed in through Okta"],
+    [429.8,241.3,0.235,"Redis","Session","sess_640129","Opened at sign-in"],
+    [456.1,287.0,0.38,"Mixpanel","Click event","Clicked “Add to cart”","Calls POST /v1/carts"],
+    [396.7,317.7,0.376,"MongoDB","Cart","Cart 7252","Created by POST /v1/carts"],
+    [408.6,275.4,0.3,"Mixpanel","Click event","Clicked “Place order”","Calls POST /v1/orders"],
+    [369.1,239.8,0.216,"PostgreSQL","Order","Order 40624","Created by POST /v1/orders"],
+    [353.0,195.7,0.576,"Stripe","Payment","$615.00 payment","Charged by POST /v1/payments"],
+    [426.1,228.8,0.19,"ServiceNow","Ticket","Reschedule assembly","Opened after delivery"],
+    [444.6,446.8,0.227,"HubSpot","Lead","Priya Raman","Came from Partner referrals"],
+    [408.4,477.0,0.482,"Okta","Identity","p.raman@example.com","Signed in through Okta"],
+    [426.5,542.3,0.455,"Redis","Session","sess_0f3ba4","Opened at sign-in"],
+    [437.9,487.9,0.263,"Amplitude","Click event","Clicked “Add to cart”","Calls POST /v1/carts"],
+    [381.1,396.3,0.294,"MongoDB","Cart","Cart 3575","Created by POST /v1/carts"],
+    [377.8,485.5,0.22,"Amplitude","Click event","Clicked “Place order”","Calls POST /v1/orders/bulk"],
+    [374.7,443.0,0.24,"PostgreSQL","Order","Order 83812","Created by POST /v1/orders/bulk"],
+    [366.5,479.2,0.584,"Stripe","Payment","$3,705.00 payment","Charged by POST /v1/invoices"],
+    [413.4,441.4,0.224,"ServiceNow","Ticket","Return two panels","Opened after delivery"],
+    [424.0,103.8,0.36,"HubSpot","Lead","Tomas Novak","Came from Design week booth"],
+    [342.5,366.0,0.184,"Okta","Identity","t.novak@example.com","Signed in through Okta"],
+    [341.8,529.4,0.247,"Redis","Session","sess_c03cb6","Opened at sign-in"],
+    [340.4,465.8,0.404,"Mixpanel","Click event","Clicked “Add to cart”","Calls POST /v1/carts"],
+    [319.8,419.1,0.498,"MongoDB","Cart","Cart 8807","Created by POST /v1/carts"],
+    [297.5,517.4,0.282,"Mixpanel","Click event","Clicked “Place order”","Calls POST /v1/orders/bulk"],
+    [278.0,404.1,0.235,"PostgreSQL","Order","Order 62091","Created by POST /v1/orders/bulk"],
+    [328.4,409.3,0.196,"Stripe","Payment","$7,700.00 payment","Charged by POST /v1/invoices"],
+    [301.9,370.6,0.23,"ServiceNow","Ticket","Lamp will not switch on","Opened after delivery"],
+    [106.6,333.1,0.514,"HubSpot","Lead","Aisha Haddad","Came from Hybrid work webinar"],
+    [140.3,237.7,0.325,"Okta","Identity","a.haddad@example.com","Signed in through Okta"],
+    [118.3,196.8,0.5,"Redis","Session","sess_33bc57","Opened at sign-in"],
+    [136.3,153.8,0.408,"Amplitude","Click event","Clicked “Add to cart”","Calls PUT /v1/carts/items"],
+    [183.6,195.3,0.396,"MongoDB","Cart","Cart 3089","Updated by PUT /v1/carts/items"],
+    [154.4,167.4,0.33,"Amplitude","Click event","Clicked “Place order”","Calls POST /v1/orders"],
+    [218.3,248.1,0.28,"PostgreSQL","Order","Order 17850","Created by POST /v1/orders"],
+    [213.5,189.9,0.255,"Stripe","Payment","$835.00 payment","Charged by POST /v1/payments"],
+    [190.7,220.6,0.427,"ServiceNow","Ticket","Late delivery","Opened after delivery"],
+    [488.1,171.8,0.282,"HubSpot","Lead","Leo Fontaine","Came from Spring office refresh"],
+    [393.8,354.7,0.463,"Okta","Identity","l.fontaine@example.com","Signed in through Okta"],
+    [436.1,456.5,0.32,"Redis","Session","sess_8a2291","Opened at sign-in"],
+    [430.7,428.6,0.576,"Mixpanel","Click event","Clicked “Add to cart”","Calls POST /v1/carts"],
+    [395.3,341.7,0.29,"MongoDB","Cart","Cart 9581","Created by POST /v1/carts"],
+    [375.9,383.8,0.537,"Mixpanel","Click event","Clicked “Place order”","Calls POST /v1/orders/bulk"],
+    [327.2,355.9,0.467,"PostgreSQL","Order","Order 87691","Created by POST /v1/orders/bulk"],
+    [329.4,394.5,0.408,"Stripe","Payment","$6,200.00 payment","Charged by POST /v1/invoices"],
+    [364.4,343.9,0.45,"ServiceNow","Ticket","Missing chair wheels","Opened after delivery"],
+    [89.5,386.2,0.506,"HubSpot","Lead","Ingrid Solberg","Came from Search ads, Q4"],
+    [214.9,434.2,0.47,"Okta","Identity","i.solberg@example.com","Signed in through Okta"],
+    [178.7,484.2,0.263,"Redis","Session","sess_a86cd8","Opened at sign-in"],
+    [221.4,491.5,0.533,"Amplitude","Click event","Clicked “Add to cart”","Calls POST /v1/carts"],
+    [223.4,423.2,0.58,"MongoDB","Cart","Cart 9801","Created by POST /v1/carts"],
+    [196.3,443.9,0.32,"Amplitude","Click event","Clicked “Place order”","Calls POST /v1/orders/bulk"],
+    [246.4,392.1,0.173,"PostgreSQL","Order","Order 48839","Created by POST /v1/orders/bulk"],
+    [259.9,436.2,0.408,"Stripe","Payment","$7,300.00 payment","Charged by POST /v1/invoices"],
+    [276.0,365.8,0.373,"ServiceNow","Ticket","Swap table size","Opened after delivery"],
+    [132.8,248.4,0.52,"HubSpot","Lead","Mateo Alvarez","Came from Search ads, Q4"],
+    [195.7,253.9,0.19,"Okta","Identity","m.alvarez@example.com","Signed in through Okta"],
+    [248.0,280.3,0.31,"Redis","Session","sess_f7aabd","Opened at sign-in"],
+    [314.0,310.7,0.357,"Mixpanel","Click event","Clicked “Add to cart”","Calls POST /v1/carts"],
+    [336.5,294.1,0.18,"MongoDB","Cart","Cart 9818","Created by POST /v1/carts"],
+    [271.5,246.0,0.145,"Mixpanel","Click event","Clicked “Place order”","Calls POST /v1/orders"],
+    [278.9,285.4,0.376,"PostgreSQL","Order","Order 85310","Created by POST /v1/orders"],
+    [268.2,233.4,0.224,"Stripe","Payment","$415.00 payment","Charged by POST /v1/payments"],
+    [243.5,268.1,0.482,"ServiceNow","Ticket","Desk motor stopped","Opened after delivery"],
+    [328.7,83.2,0.26,"HubSpot","Lead","Hana Mori","Came from Design week booth"],
+    [308.5,127.4,0.31,"Okta","Identity","h.mori@example.com","Signed in through Okta"],
+    [273.7,70.9,0.282,"Redis","Session","sess_f70c5d","Opened at sign-in"],
+    [201.2,130.7,0.333,"Amplitude","Click event","Clicked “Add to cart”","Calls PUT /v1/carts/items"],
+    [258.6,201.1,0.365,"MongoDB","Cart","Cart 7944","Updated by PUT /v1/carts/items"],
+    [282.5,130.6,0.384,"Amplitude","Click event","Clicked “Place order”","Calls POST /v1/orders"],
+    [306.1,198.9,0.31,"PostgreSQL","Order","Order 20288","Created by POST /v1/orders"],
+    [270.0,173.3,0.635,"Stripe","Payment","$770.00 payment","Charged by POST /v1/payments"],
+    [241.1,220.1,0.306,"ServiceNow","Ticket","Reschedule delivery","Opened after delivery"],
+    [550.7,295.2,0.43,"HubSpot","Lead","Owen Gallagher","Came from Partner referrals"],
+    [368.6,169.7,0.267,"Okta","Identity","o.gallagher@example.com","Signed in through Okta"],
+    [364.3,118.0,0.5,"Redis","Session","sess_59d267","Opened at sign-in"],
+    [328.0,102.4,0.47,"Mixpanel","Click event","Clicked “Add to cart”","Calls PUT /v1/carts/items"],
+    [325.1,200.4,0.294,"MongoDB","Cart","Cart 8901","Updated by PUT /v1/carts/items"],
+    [387.0,176.2,0.36,"Mixpanel","Click event","Clicked “Place order”","Calls POST /v1/orders"],
+    [350.7,218.8,0.51,"PostgreSQL","Order","Order 19014","Created by POST /v1/orders"],
+    [326.0,175.1,0.34,"Stripe","Payment","$400.00 payment","Charged by POST /v1/payments"],
+    [307.1,219.3,0.235,"ServiceNow","Ticket","Table assembled wrong","Opened after delivery"],
+    [397.4,82.1,0.447,"HubSpot","Lead","Zofia Kowal","Came from Spring office refresh"],
+    [248.8,209.6,0.553,"Okta","Identity","z.kowal@example.com","Signed in through Okta"],
+    [195.5,154.5,0.27,"Redis","Session","sess_5a3def","Opened at sign-in"],
+    [163.9,129.7,0.494,"Amplitude","Click event","Clicked “Add to cart”","Calls PUT /v1/carts/items"],
+    [206.4,200.7,0.506,"MongoDB","Cart","Cart 5309","Updated by PUT /v1/carts/items"],
+    [228.7,182.2,0.2,"Amplitude","Click event","Clicked “Place order”","Calls POST /v1/orders"],
+    [239.5,249.4,0.54,"PostgreSQL","Order","Order 58337","Created by POST /v1/orders"],
+    [281.9,234.9,0.43,"Stripe","Payment","$919.00 payment","Charged by POST /v1/payments"],
+    [273.8,273.4,0.63,"ServiceNow","Ticket","Return one chair","Opened after delivery"],
+    [103.1,270.6,0.275,"HubSpot","Lead","Samuel Adeyemi","Came from Search ads, Q4"],
+    [240.2,293.5,0.157,"Okta","Identity","s.adeyemi@example.com","Signed in through Okta"],
+    [222.0,260.5,0.15,"Redis","Session","sess_11f613","Opened at sign-in"],
+    [193.9,296.7,0.58,"Mixpanel","Click event","Clicked “Add to cart”","Calls POST /v1/carts"],
+    [253.7,325.7,0.36,"MongoDB","Cart","Cart 3146","Created by POST /v1/carts"],
+    [260.8,282.4,0.357,"Mixpanel","Click event","Clicked “Place order”","Calls POST /v1/orders"],
+    [303.6,289.9,0.36,"PostgreSQL","Order","Order 72232","Created by POST /v1/orders"],
+    [289.4,245.5,0.267,"Stripe","Payment","$699.00 payment","Charged by POST /v1/payments"],
+    [282.7,319.9,0.34,"ServiceNow","Ticket","Chair tilt is stuck","Opened after delivery"],
+    [344.0,132.4,0.318,"HubSpot","Lead","Clara Weiss","Came from Design week booth"],
+    [241.9,331.3,0.224,"Okta","Identity","c.weiss@example.com","Signed in through Okta"],
+    [209.8,422.2,0.263,"Redis","Session","sess_bc4d1f","Opened at sign-in"],
+    [152.8,402.2,0.294,"Amplitude","Click event","Clicked “Add to cart”","Calls POST /v1/carts"],
+    [158.6,360.3,0.184,"MongoDB","Cart","Cart 9037","Created by POST /v1/carts"],
+    [175.8,392.3,0.59,"Amplitude","Click event","Clicked “Place order”","Calls POST /v1/orders/bulk"],
+    [210.4,378.7,0.24,"PostgreSQL","Order","Order 15828","Created by POST /v1/orders/bulk"],
+    [239.5,378.0,0.408,"Stripe","Payment","$4,005.00 payment","Charged by POST /v1/invoices"],
+    [191.1,317.2,0.498,"ServiceNow","Ticket","Desk arrived scratched","Opened after delivery"],
+    [453.8,180.3,0.353,"HubSpot","Lead","Ravi Menon","Came from Spring office refresh"],
+    [384.8,293.1,0.553,"Okta","Identity","r.menon@example.com","Signed in through Okta"],
+    [453.5,266.7,0.494,"Redis","Session","sess_c3c138","Opened at sign-in"],
+    [465.3,311.9,0.196,"Mixpanel","Click event","Clicked “Add to cart”","Calls POST /v1/carts"],
+    [419.0,297.5,0.17,"MongoDB","Cart","Cart 6106","Created by POST /v1/carts"],
+    [455.4,333.8,0.62,"Mixpanel","Click event","Clicked “Place order”","Calls POST /v1/orders/bulk"],
+    [382.3,332.1,0.63,"PostgreSQL","Order","Order 86372","Created by POST /v1/orders/bulk"],
+    [331.7,373.4,0.33,"Stripe","Payment","$2,509.00 payment","Charged by POST /v1/invoices"],
+    [349.0,330.2,0.38,"ServiceNow","Ticket","Monitor arm too loose","Opened after delivery"],
+    [448.8,115.3,0.45,"HubSpot","Lead","Elif Demir","Came from Design week booth"],
+    [447.8,236.5,0.373,"Okta","Identity","e.demir@example.com","Signed in through Okta"],
+    [536.2,255.1,0.518,"Redis","Session","sess_e18c2a","Opened at sign-in"],
+    [485.1,285.9,0.26,"Amplitude","Click event","Clicked “Add to cart”","Calls POST /v1/carts"],
+    [443.7,282.8,0.224,"MongoDB","Cart","Cart 6789","Created by POST /v1/carts"],
+    [490.5,236.9,0.573,"Amplitude","Click event","Clicked “Place order”","Calls POST /v1/orders"],
+    [408.4,240.3,0.318,"PostgreSQL","Order","Order 80942","Created by POST /v1/orders"],
+    [348.2,239.5,0.392,"Stripe","Payment","$349.00 payment","Charged by POST /v1/payments"],
+    [387.3,267.1,0.255,"ServiceNow","Ticket","Wrong lamp color","Opened after delivery"],
+    [575.1,373.8,0.44,"HubSpot","Lead","Noah Tremblay","Came from Partner referrals"],
+    [467.3,368.6,0.29,"Okta","Identity","n.tremblay@example.com","Signed in through Okta"],
+    [484.8,432.6,0.28,"Redis","Session","sess_05ca0e","Opened at sign-in"],
+    [440.5,420.1,0.384,"Mixpanel","Click event","Clicked “Add to cart”","Calls POST /v1/carts"],
+    [443.1,338.3,0.525,"MongoDB","Cart","Cart 6014","Created by POST /v1/carts"],
+    [441.6,396.8,0.318,"Mixpanel","Click event","Clicked “Place order”","Calls POST /v1/orders/bulk"],
+    [409.6,316.6,0.247,"PostgreSQL","Order","Order 49456","Created by POST /v1/orders/bulk"],
+    [395.0,393.2,0.42,"Stripe","Payment","$4,209.00 payment","Charged by POST /v1/invoices"],
+    [377.3,345.6,0.357,"ServiceNow","Ticket","Panel frame cracked","Opened after delivery"],
+    [129.3,424.9,0.46,"HubSpot","Lead","Lucia Ferri","Came from Hybrid work webinar"],
+    [157.4,469.9,0.525,"Okta","Identity","l.ferri@example.com","Signed in through Okta"],
+    [197.3,497.0,0.235,"Redis","Session","sess_dc9e4e","Opened at sign-in"],
+    [235.5,518.3,0.643,"Amplitude","Click event","Clicked “Add to cart”","Calls POST /v1/carts"],
+    [228.2,480.4,0.44,"MongoDB","Cart","Cart 9584","Created by POST /v1/carts"],
+    [230.1,530.2,0.275,"Amplitude","Click event","Clicked “Place order”","Calls POST /v1/orders/bulk"],
+    [210.2,498.2,0.32,"PostgreSQL","Order","Order 36252","Created by POST /v1/orders/bulk"],
+    [266.9,447.2,0.325,"Stripe","Payment","$5,105.00 payment","Charged by POST /v1/invoices"]
+  ];
+
+  // Links between entities, as pairs of row numbers in NODES
+  const EDGES = [
+    [24,25],[26,27],[28,29],[30,31],[32,33],[34,35],[36,37],[38,39],[26,24],[28,24],[30,28],[32,28],[34,32],[36,28],[38,28],[9,15],
+    [10,16],[11,17],[12,18],[13,19],[14,15],[20,38],[21,39],[22,36],[23,37],[40,41],[41,42],[42,43],[43,44],[44,45],[45,46],[46,47],
+    [47,48],[44,26],[46,30],[47,34],[43,26],[45,30],[40,4],[41,5],[42,45],[46,44],[47,41],[46,41],[44,14],[46,14],[44,9],[46,9],
+    [47,17],[48,20],[48,46],[48,41],[48,37],[49,50],[50,51],[51,52],[52,53],[53,54],[54,55],[55,56],[56,57],[53,24],[55,28],[56,33],
+    [52,24],[54,28],[49,3],[50,7],[51,54],[55,53],[56,50],[55,50],[53,12],[55,12],[53,11],[55,11],[56,19],[57,21],[57,55],[57,50],
+    [57,36],[58,59],[59,60],[60,61],[61,62],[62,63],[63,64],[64,65],[65,66],[62,24],[64,31],[65,35],[61,24],[63,31],[58,2],[59,5],
+    [60,63],[64,62],[65,59],[64,59],[62,10],[64,10],[62,13],[64,13],[65,17],[66,22],[66,64],[66,59],[66,36],[67,68],[68,69],[69,70],
+    [70,71],[71,72],[72,73],[73,74],[74,75],[71,24],[73,31],[74,35],[70,24],[72,31],[67,3],[68,5],[69,72],[73,71],[74,68],[73,68],
+    [71,10],[73,10],[71,9],[73,9],[74,17],[75,23],[75,73],[75,68],[75,38],[76,77],[77,78],[78,79],[79,80],[80,81],[81,82],[82,83],
+    [83,84],[80,26],[82,28],[83,33],[79,26],[81,28],[76,1],[77,6],[78,81],[82,80],[83,77],[82,77],[80,9],[82,9],[80,10],[82,10],
+    [83,16],[84,20],[84,82],[84,77],[84,39],[85,86],[86,87],[87,88],[88,89],[89,90],[90,91],[91,92],[92,93],[89,24],[91,30],[92,35],
+    [88,24],[90,30],[85,0],[86,5],[87,90],[91,89],[92,86],[91,86],[89,12],[91,12],[89,10],[91,10],[92,17],[93,21],[93,91],[93,86],
+    [93,36],[94,95],[95,96],[96,97],[97,98],[98,99],[99,100],[100,101],[101,102],[98,24],[100,30],[101,34],[97,24],[99,30],[94,4],[95,6],
+    [96,99],[100,98],[101,95],[100,95],[98,11],[100,11],[98,9],[100,9],[101,17],[102,22],[102,100],[102,95],[102,36],[103,104],[104,105],[105,106],
+    [106,107],[107,108],[108,109],[109,110],[110,111],[107,24],[109,28],[110,33],[106,24],[108,28],[103,4],[104,6],[105,108],[109,107],[110,104],[109,104],
+    [107,12],[109,12],[107,10],[109,10],[110,16],[111,23],[111,109],[111,104],[111,37],[112,113],[113,114],[114,115],[115,116],[116,117],[117,118],[118,119],
+    [119,120],[116,26],[118,28],[119,32],[115,26],[117,28],[112,3],[113,7],[114,117],[118,116],[119,113],[118,113],[116,13],[118,13],[116,10],[118,10],
+    [119,16],[120,20],[120,118],[120,113],[120,39],[121,122],[122,123],[123,124],[124,125],[125,126],[126,127],[127,128],[128,129],[125,27],[127,28],[128,33],
+    [124,27],[126,28],[121,2],[122,6],[123,126],[127,125],[128,122],[127,122],[125,13],[127,13],[125,12],[127,12],[128,16],[129,21],[129,127],[129,122],
+    [129,36],[130,131],[131,132],[132,133],[133,134],[134,135],[135,136],[136,137],[137,138],[134,26],[136,28],[137,33],[133,26],[135,28],[130,0],[131,6],
+    [132,135],[136,134],[137,131],[136,131],[134,10],[136,10],[134,9],[136,9],[137,19],[138,22],[138,136],[138,131],[138,38],[139,140],[140,141],[141,142],
+    [142,143],[143,144],[144,145],[145,146],[146,147],[143,25],[145,28],[146,32],[142,25],[144,28],[139,4],[140,5],[141,144],[145,143],[146,140],[145,140],
+    [143,13],[145,13],[143,10],[145,10],[146,19],[147,23],[147,145],[147,140],[147,36],[148,149],[149,150],[150,151],[151,152],[152,153],[153,154],[154,155],
+    [155,156],[152,25],[154,30],[155,35],[151,25],[153,30],[148,3],[149,5],[150,153],[154,152],[155,149],[154,149],[152,9],[154,9],[152,14],[154,14],
+    [155,17],[156,20],[156,154],[156,149],[156,39],[157,158],[158,159],[159,160],[160,161],[161,162],[162,163],[163,164],[164,165],[161,24],[163,30],[164,34],
+    [160,24],[162,30],[157,0],[158,5],[159,162],[163,161],[164,158],[163,158],[161,12],[163,12],[161,13],[163,13],[164,17],[165,21],[165,163],[165,158],
+    [165,38],[166,167],[167,168],[168,169],[169,170],[170,171],[171,172],[172,173],[173,174],[170,24],[172,29],[173,32],[169,24],[171,29],[166,3],[167,8],
+    [168,171],[172,170],[173,167],[172,167],[170,12],[172,12],[170,13],[172,13],[173,15],[174,22],[174,172],[174,167],[174,37],[175,176],[176,177],[177,178],
+    [178,179],[179,180],[180,181],[181,182],[182,183],[179,24],[181,30],[182,35],[178,24],[180,30],[175,2],[176,8],[177,180],[181,179],[182,176],[181,176],
+    [179,13],[181,13],[179,12],[181,12],[182,17],[183,23],[183,181],[183,176],[183,39],[184,185],[185,186],[186,187],[187,188],[188,189],[189,190],[190,191],
+    [188,24],[190,31],[191,34],[187,24],[189,31],[184,1],[185,6],[186,189],[190,188],[191,185],[190,185],[188,14],[190,14],[188,11],[190,11],[191,17]
+  ];
+
+  // Each user interaction: person, the entities it touched in order, and the code behind it
+  const INTERACTIONS = [
+    ["Maya Okafor",[40,41,42,43,44,45,46,47,48],[26,30,34]],
+    ["Jonas Lindqvist",[49,50,51,52,53,54,55,56,57],[24,28,33]],
+    ["Priya Raman",[58,59,60,61,62,63,64,65,66],[24,31,35]],
+    ["Tomas Novak",[67,68,69,70,71,72,73,74,75],[24,31,35]],
+    ["Aisha Haddad",[76,77,78,79,80,81,82,83,84],[26,28,33]],
+    ["Leo Fontaine",[85,86,87,88,89,90,91,92,93],[24,30,35]],
+    ["Ingrid Solberg",[94,95,96,97,98,99,100,101,102],[24,30,34]],
+    ["Mateo Alvarez",[103,104,105,106,107,108,109,110,111],[24,28,33]],
+    ["Hana Mori",[112,113,114,115,116,117,118,119,120],[26,28,32]],
+    ["Owen Gallagher",[121,122,123,124,125,126,127,128,129],[27,28,33]],
+    ["Zofia Kowal",[130,131,132,133,134,135,136,137,138],[26,28,33]],
+    ["Samuel Adeyemi",[139,140,141,142,143,144,145,146,147],[25,28,32]],
+    ["Clara Weiss",[148,149,150,151,152,153,154,155,156],[25,30,35]],
+    ["Ravi Menon",[157,158,159,160,161,162,163,164,165],[24,30,34]],
+    ["Elif Demir",[166,167,168,169,170,171,172,173,174],[24,29,32]],
+    ["Noah Tremblay",[175,176,177,178,179,180,181,182,183],[24,30,35]],
+    ["Lucia Ferri",[184,185,186,187,188,189,190,191],[24,31,34]]
+  ];
+
+  const SPECKS = '277.25 293.75 1.5 0.106|328.25 352.25 1.5 0.114|272.25 428.75 1.5 0.114|307.25 182.75 1.5 0.118|309.75 392.75 1.5 0.12|389.75 215.75 1.5 0.12|251.75 157.25 1.5 0.125|232.25 463.75 1.5 0.13|375.75 164.25 1.5 0.13|203.75 150.75 1.5 0.133|469.25 351.75 1.5 0.133|446.75 173.75 1.5 0.14|166.75 424.25 1.5 0.15|99.75 256.75 1.5 0.157|501.75 398.75 1.5 0.16|87.75 321.75 1.5 0.165|134.25 468.75 1.5 0.176|219.75 55.75 1.5 0.18|348.75 53.25 1.5 0.184|525.25 167.25 1.5 0.19|91.75 440.25 1.5 0.192|488.25 463.75 1.5 0.192|323.75 555.75 1.5 0.192|182.25 66.75 1.5 0.196|48.75 238.25 1.5 0.196|227.75 94.75 1.5 0.208|498.25 157.75 1.5 0.208|61.75 175.25 1.5 0.208|380.75 565.25 1.5 0.208|55.75 334.75 1.5 0.208|328.25 578.25 1.5 0.216|350.25 39.25 1.5 0.216|376.75 575.25 1.5 0.227|454.75 469.25 1.5 0.227|578.25 337.25 1.5 0.23|555.75 403.75 1.5 0.24|191.25 119.25 1.5 0.24|306.25 70.25 1.5 0.243|491.25 447.25 1.5 0.247|234.75 560.25 1.5 0.247|76.75 266.25 1.5 0.26|392.75 122.25 1.5 0.26|128.75 432.25 1.5 0.267|92.75 309.75 1.5 0.267|501.75 397.75 1.5 0.27|391.75 178.25 1.5 0.27|335.25 421.25 1.5 0.275|229.75 451.75 1.5 0.28';  // decorative dots: x y size opacity
+
+  const nodes = NODES.map(([x, y, a, store, kind, name, note], id) =>
+    ({ id, x, y, a, store, kind, name, note, links: [], trips: [], step: 0 }));
+  const edges = EDGES.map(([a, b]) => ({ a, b, alpha: 0.38 * (nodes[a].a + nodes[b].a) / 2 }));
+  const specks = SPECKS.split('|').map(r => r.split(' ').map(Number));
+  const edgeBetween = new Map();
+  edges.forEach((e, i) => {
+    nodes[e.a].links.push(e.b);
+    nodes[e.b].links.push(e.a);
+    edgeBetween.set(e.a + '-' + e.b, i).set(e.b + '-' + e.a, i);
+  });
+  // More links, bigger node
+  for (const n of nodes) n.s = Math.max(2.5, Math.min(6, Math.round((1.4 + Math.sqrt(n.links.length)) * 2) / 2));
+
+  const trips = INTERACTIONS.map(([person, steps, code]) => ({ person, steps, code }));
+  for (const trip of trips) {
+    trip.steps.forEach((id, i) => { nodes[id].step = i + 1; nodes[id].trips.push(trip); });
+  }
+  // Shared entities (code, catalog, prices, groups...) belong to every interaction that links to them
+  for (const n of nodes) {
+    if (n.step) continue;
+    n.trips = trips.filter(trip => trip.steps.some(id => n.links.includes(id)));
+  }
+
+  /* What lights up for a hovered node.
+     A step in an interaction: the whole path plus the code behind it.
+     A shared entity: everything linked to it. */
+  function spotlight(n) {
+    const lit = new Set([n.id]), lines = new Set();
+    if (n.step) {
+      const { steps, code } = n.trips[0];
+      steps.forEach((id, i) => { lit.add(id); if (i) lines.add(edgeBetween.get(steps[i - 1] + '-' + id)); });
+      for (const c of code) {
+        lit.add(c);
+        for (const id of steps) if (edgeBetween.has(id + '-' + c)) lines.add(edgeBetween.get(id + '-' + c));
+      }
+    } else {
+      for (const id of n.links) { lit.add(id); lines.add(edgeBetween.get(n.id + '-' + id)); }
+    }
+    return { lit, lines };
+  }
+
+  /* ---------- Canvas ---------- */
+  const root = document.getElementById('graph');
+  const canvas = root.querySelector('canvas');
+  const ctx = canvas.getContext('2d');
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let size = 0, dpr = 1, scale = 1;
+  let hovered = null, focus = null;  // focus = what the hovered node lights up
+
+  const white = a => `rgba(255,255,255,${a})`;
+  const snap = v => Math.round(v * dpr) / dpr;
+  const square = (x, y, s) => ctx.fillRect(snap(x * scale - s / 2), snap(y * scale - s / 2), s, s);
+  const line = e => {
+    const a = nodes[e.a], b = nodes[e.b];
+    ctx.beginPath();
+    ctx.moveTo(a.x * scale, a.y * scale);
+    ctx.lineTo(b.x * scale, b.y * scale);
+    ctx.stroke();
+  };
+
+  /* ---------- Crawler ---------- */
+  let clock = 0;                   // animation time; stands still while hidden
+  let walk = null;                 // { steps, i, start }: crossing steps[i] -> steps[i + 1]
+  let nextWalkAt = 600, turn = 0;
+  const hotNodes = new Map();      // node id -> time it was reached
+  const hotEdges = new Map();      // edge id -> time it was crossed
+
+  // Replays one interaction from first touch to last; follows the hovered node if there is one
+  function startWalk(at) {
+    const list = hovered ? hovered.trips : trips;
+    if (!list.length) return;
+    const trip = hovered ? list[turn++ % list.length] : list[Math.floor(Math.random() * list.length)];
+    hotNodes.set(trip.steps[0], at);
+    walk = { steps: trip.steps, i: 0, start: at };
+  }
+  function advance() {
+    if (!walk && clock >= nextWalkAt) startWalk(clock);
+    while (walk && clock - walk.start >= HOP_MS) {
+      const at = walk.start + HOP_MS, from = walk.steps[walk.i], to = walk.steps[walk.i + 1];
+      hotEdges.set(edgeBetween.get(from + '-' + to), at);
+      hotNodes.set(to, at);
+      walk.i++; walk.start = at;
+      if (walk.i === walk.steps.length - 1) { walk = null; nextWalkAt = at + (hovered ? HOVER_REST_MS : REST_MS); }
+    }
+    for (const map of [hotNodes, hotEdges])
+      for (const [k, t] of map) if (clock - t > TRAIL_MS) map.delete(k);
+  }
+  const heat = t => {
+    const age = clock - t;
+    return age <= HOLD_MS ? 1 : 1 - (1 - TRAIL_END) * (age - HOLD_MS) / (TRAIL_MS - HOLD_MS);
+  };
+  const ease = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+
+  /* ---------- Drawing ---------- */
+  function draw() {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, size, size);
+    ctx.lineWidth = 1;
+    const dim = hovered ? DIM : 1;
+    const orange = t => { ctx.strokeStyle = ctx.fillStyle = ACCENT; ctx.globalAlpha = heat(t); };
+
+    edges.forEach((e, i) => {
+      const lit = focus && focus.lines.has(i), hot = hotEdges.has(i);
+      if (lit || !hot) { ctx.strokeStyle = white(lit ? 0.75 : e.alpha * dim); line(e); }
+      if (hot) { orange(hotEdges.get(i)); line(e); ctx.globalAlpha = 1; }
+    });
+
+    for (const [x, y, s, a] of specks) { ctx.fillStyle = white(a * dim); square(x, y, s); }
+
+    for (const n of nodes) {
+      if (n === hovered) continue;
+      const lit = focus && focus.lit.has(n.id), s = n.s + (lit ? 1 : 0);
+      ctx.fillStyle = lit ? '#fff' : white(n.a * dim);
+      square(n.x, n.y, s);
+      if (hotNodes.has(n.id)) { orange(hotNodes.get(n.id)); square(n.x, n.y, s + 0.5); ctx.globalAlpha = 1; }
+    }
+
+    if (walk) {
+      const a = nodes[walk.steps[walk.i]], b = nodes[walk.steps[walk.i + 1]];
+      const t = ease(Math.min(1, (clock - walk.start) / HOP_MS));
+      ctx.fillStyle = ACCENT;
+      square(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, 5);
+    }
+    if (hovered) {
+      ctx.fillStyle = ACCENT;
+      square(hovered.x, hovered.y, hovered.s + 4);
+      if (!focus.labels) layoutLabels();
+      drawLabels();
+    }
+  }
+
+  /* ---------- Labels: a card for the hovered node, a store name on each lit node ---------- */
+  const width = (font, text) => { ctx.font = font; return ctx.measureText(text).width; };
+  const overlap = (p, q) =>
+    Math.max(0, Math.min(p.x + p.w, q.x + q.w) - Math.max(p.x, q.x)) *
+    Math.max(0, Math.min(p.y + p.h, q.y + q.h) - Math.max(p.y, q.y));
+  const inside = b => b.x >= 0 && b.y >= 0 && b.x + b.w <= size && b.y + b.h <= size;
+
+  function cardLines(n) {
+    const count = n.trips.length;
+    return [
+      [TITLE_FONT, '#fff', n.name],
+      [META_FONT, white(0.6), `${n.store} · ${n.kind}`.toUpperCase()],
+      [TAG_FONT, white(0.85), n.note],
+      [TAG_FONT, white(0.6), n.step
+        ? `${n.trips[0].person}, step ${n.step} of ${n.trips[0].steps.length}`
+        : count ? `Used in ${count} interaction${count === 1 ? '' : 's'}` : 'Not used in an interaction yet'],
+    ];
+  }
+
+  function layoutLabels() {
+    const n = hovered, lines = cardLines(n);
+    const w = Math.ceil(Math.max(...lines.map(([f, , s]) => width(f, s)))) + 24, h = 84;
+    const nx = n.x * scale, ny = n.y * scale;
+    const dots = [...focus.lit].map(id => ({ x: nodes[id].x * scale - 6, y: nodes[id].y * scale - 6, w: 12, h: 12 }));
+    const clamp = (v, max) => snap(Math.max(0, Math.min(v, max)));
+
+    // Card: the closest spot that hides no lit node, or as few as possible
+    let card = null, least = Infinity;
+    const consider = (x, y) => {
+      const box = { x: clamp(x, size - w), y: clamp(y, size - h), w, h };
+      const gap = Math.hypot(Math.max(box.x - nx, 0, nx - box.x - w), Math.max(box.y - ny, 0, ny - box.y - h));
+      const cost = dots.reduce((sum, d) => sum + overlap(box, d), 0) * 20 + gap;
+      if (cost < least) { least = cost; card = box; }
+    };
+    for (const x of [nx + 14, nx - 14 - w]) for (const y of [ny - h - 10, ny + 14]) consider(x, y);
+    for (let x = 0; x <= size - w; x += 12) for (let y = 0; y <= size - h; y += 12) consider(x, y);
+
+    // Tags: first free spot around each node, moving outwards when it is crowded
+    const taken = [card, ...dots], tags = [];
+    for (const id of focus.lit) {
+      if (id === n.id) continue;
+      const m = nodes[id], x = m.x * scale, y = m.y * scale, tw = Math.ceil(width(TAG_FONT, m.store)) + 6, th = 15;
+      search: for (const d of [7, 18, 30, 44]) {
+        const c = d * 0.7;
+        for (const [bx, by] of [[x + d, y - th / 2], [x - d - tw, y - th / 2], [x - tw / 2, y - d - th], [x - tw / 2, y + d],
+                                [x + c, y - c - th], [x + c, y + c], [x - c - tw, y - c - th], [x - c - tw, y + c]]) {
+          const box = { x: snap(bx), y: snap(by), w: tw, h: th };
+          if (!inside(box) || taken.some(t => overlap(box, t) > 0)) continue;
+          taken.push(box);
+          tags.push({ ...box, text: m.store, far: d > 7, nx: x, ny: y });
+          break search;
+        }
+      }
+    }
+    focus.labels = { card, lines, tags };
+  }
+
+  function drawLabels() {
+    const { card: { x, y, w, h }, lines, tags } = focus.labels;
+    ctx.textBaseline = 'middle';
+    ctx.font = TAG_FONT;
+    // Thin pointer from a label to its node when the two are apart
+    const pointer = (b, px, py) => {
+      ctx.strokeStyle = white(0.35);
+      ctx.beginPath(); ctx.moveTo(px, py);
+      ctx.lineTo(Math.max(b.x, Math.min(px, b.x + b.w)), Math.max(b.y, Math.min(py, b.y + b.h)));
+      ctx.stroke();
+    };
+    pointer({ x, y, w, h }, hovered.x * scale, hovered.y * scale);
+    for (const t of tags) {
+      if (t.far) pointer(t, t.nx, t.ny);
+      ctx.fillStyle = 'rgba(0,0,0,.8)'; ctx.fillRect(t.x, t.y, t.w, t.h);
+      ctx.fillStyle = white(0.85); ctx.fillText(t.text, t.x + 3, t.y + t.h / 2 + 0.5);
+    }
+    ctx.fillStyle = 'rgba(8,8,8,.92)'; ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = white(0.22); ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    ctx.fillStyle = ACCENT; ctx.fillRect(x, y, 2, h);
+    lines.forEach(([font, color, text], i) => {
+      ctx.font = font; ctx.fillStyle = color;
+      ctx.fillText(text, x + 12, y + [15, 33, 52, 69][i]);
+    });
+  }
+
+  /* ---------- Loop: runs only while on screen ---------- */
+  let raf = 0, last = 0, onScreen = true;
+  function frame(now) {
+    clock += Math.min(now - last, 50);   // no jumps after a stall
+    last = now;
+    advance();
+    draw();
+    raf = requestAnimationFrame(frame);
+  }
+  function sync() {
+    const run = onScreen && !document.hidden && !reduceMotion.matches;
+    if (run && !raf) { last = performance.now(); raf = requestAnimationFrame(frame); }
+    if (!run && raf) { cancelAnimationFrame(raf); raf = 0; }
+    if (!run) {
+      if (reduceMotion.matches) { walk = null; hotNodes.clear(); hotEdges.clear(); }
+      draw();
+    }
+  }
+
+  /* ---------- Interaction ---------- */
+  function setHover(n) {
+    if (n === hovered) return;
+    const sameTrip = n && hovered && n.step && hovered.step && n.trips[0] === hovered.trips[0];
+    hovered = n;
+    focus = n && spotlight(n);
+    if (n && !sameTrip) {   // replay this node's interaction straight away
+      walk = null; turn = 0; nextWalkAt = clock;
+      hotNodes.clear(); hotEdges.clear();
+    }
+    if (!raf) draw();
+  }
+  function track(ev) {
+    const r = canvas.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+    let best = null, bestD = HIT_RADIUS;
+    for (const n of nodes) {
+      const d = Math.hypot(n.x * scale - x, n.y * scale - y);
+      if (d < bestD) { bestD = d; best = n; }
+    }
+    setHover(best);
+  }
+  canvas.addEventListener('pointermove', track);
+  canvas.addEventListener('pointerdown', track);
+  canvas.addEventListener('pointerleave', ev => { if (ev.pointerType === 'mouse') setHover(null); });
+  document.addEventListener('pointerdown', ev => { if (ev.target !== canvas) setHover(null); });
+
+  function resize() {
+    size = root.clientWidth;
+    dpr = Math.min(window.devicePixelRatio || 1, 3);
+    scale = size / DESIGN;
+    if (focus) focus.labels = null;
+    canvas.width = canvas.height = Math.round(size * dpr);
+    draw();
+  }
+  new ResizeObserver(resize).observe(root);
+  addEventListener('resize', resize);
+  new IntersectionObserver(([e]) => { onScreen = e.isIntersecting; sync(); }).observe(root);
+  document.addEventListener('visibilitychange', sync);
+  reduceMotion.addEventListener('change', sync);
+  resize();
+  sync();
+})();
+</script>
+</body>
+</html>

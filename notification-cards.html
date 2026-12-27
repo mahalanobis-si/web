@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forecast Notification Cards</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: #eceef1;
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+  }
+  #forecast-cards { width: 100vw; }
+  .hint {
+    position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+    font-size: 12px; color: #9da2a8; display: flex; gap: 14px; align-items: center; white-space: nowrap;
+  }
+  .hint button {
+    font: inherit; color: #6c7178; background: #fff; border: 0; border-radius: 999px;
+    padding: 6px 12px; cursor: pointer; box-shadow: 0 1px 2px rgba(0, 0, 0, .06);
+  }
+  .hint button:hover { color: #1d1f22; }
+  .hint select {
+    font: inherit; color: #6c7178; background: #fff; border: 0; border-radius: 999px;
+    padding: 6px 10px; box-shadow: 0 1px 2px rgba(0, 0, 0, .06); cursor: pointer;
+  }
+</style>
+</head>
+<body>
+
+<div id="forecast-cards"></div>
+
+<div class="hint">
+  <button id="prevBtn" aria-label="Previous card">↑</button>
+  <button id="playBtn">Pause</button>
+  <button id="nextBtn" aria-label="Next card">↓</button>
+  <select id="sizeSel" aria-label="Card size">
+    <option value="560x280" selected>560 × 280 (2:1)</option>
+    <option value="560x320">560 × 320 (7:4)</option>
+    <option value="640x360">640 × 360 (16:9)</option>
+    <option value="440x260">440 × 260 (compact)</option>
+  </select>
+  <span>Click a card · hover charts · ↑ ↓ keys · space to pause</span>
+</div>
+
+<script src="js/notification-cards.js"></script>
+<script>
+  // Create the widget in any container. The size comes from the call site:
+  // pass width and height, or one of them plus aspectRatio (e.g. { width: 560, aspectRatio: '7:4' }).
+  const widget = new NotificationCards('#forecast-cards', {
+    width: 560,
+    height: 280,
+    interval: 3400,
+    label: 'Forecast notifications',
+  });
+
+  // The size can also be changed later.
+  document.getElementById('sizeSel').onchange = e => {
+    const [width, height] = e.target.value.split('x').map(Number);
+    widget.setSize({ width, height });
+  };
+
+  const playBtn = document.getElementById('playBtn');
+  playBtn.onclick = () => widget.toggle();
+  document.getElementById('prevBtn').onclick = () => widget.step(-1);
+  document.getElementById('nextBtn').onclick = () => widget.step(1);
+  widget.on('playstate', ({ playing }) => { playBtn.textContent = playing ? 'Pause' : 'Play'; });
+</script>
+</body>
+</html>
