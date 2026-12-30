@@ -300,21 +300,21 @@
   </section>
 
   <section class="row">
-    <p class="say">Your enterprise data is <b>scattered across multiple systems.</b> Your data engineers are always scrambling to build ETL pipelines to bring that into a data warehouse, for your data analysts and scientists to make meaning</p>
+    <p class="say">Your enterprise data is <b>scattered across multiple systems.</b> The data engineers are always scrambling to build ETL pipelines to bring new schemas and data points into a data warehouse, for your data analysts and scientists to run queries and train models.</p>
     <div class="graph-stage">
       <div class="graph" id="graph" role="img" aria-label="A graph of data entities across HubSpot, Okta, Redis, Amplitude, Mixpanel, MongoDB, PostgreSQL, Stripe, GitHub and ServiceNow. Hover a node to trace the user interaction it belongs to."><canvas></canvas></div>
     </div>
   </section>
 
   <section class="row">
-    <p class="say">Your AI agents scramble to manage data dictionaries and golden data sets in Markdown files that do not scale, resulting in <b>numbers you cannot base your decisions on</b></p>
+    <p class="say">Your AI agents scramble to manage schema mappings, data dictionaries and golden data sets in Markdown files that do not scale, resulting in <b>inaccurate numbers you cannot base your business decisions on.</b></p>
     <div class="rubik-scene" id="rubikScene" tabindex="0" role="application" aria-label="Interactive 3 by 3 by 3 cube made from 26 datastore and SaaS icon cubes. Drag to rotate, or use the arrow keys.">
       <div class="rubik-orbit"></div><div class="rubik-cube" id="rubikCube"></div>
     </div>
   </section>
 
   <section class="row">
-    <p class="say">Mahalanobis is a neurosymbolic engine that creates <b>a deterministic semantic map of all your data points</b> scattered across sources</p>
+    <p class="say">Mahalanobis is a neurosymbolic engine that creates <b>a deterministic semantic map of all your data points</b> across sources, data stores and SaaS, builds all the necessary ETL pipelines, and continuously mines business signals and runs causal analysis without spending LLM tokens to keep you proactively aware of what’s working, what needs changing, and why.</p>
     <div class="stack" id="stack">
       <div class="scene" id="scene">
         <svg class="slab" id="slab" role="group" aria-label="Platform tablets"></svg>
@@ -1854,7 +1854,7 @@ const whenVisible = (element, fn, threshold = .2) =>
       initial.forEach((_,index)=>{if(!emptySlots.has(index)&&index!==11&&index!==23){initial[index]=platforms[platformIndex++]}});
       initial[11]=['dbt Labs','img/icons/dbt-labs.svg'];initial[23]=['Amplitude','img/icons/amplitude.svg'];
       const board=initial.map((item,index)=>{if(!item)return null;const[name,src]=item,token=document.createElement('div');token.className='shape-token';token.dataset.platform=name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');token.style.setProperty('--brand-color',brandColors[name]||'#fff');token.setAttribute('role','img');token.setAttribute('aria-label',name);token.style.setProperty('--left',`${index%columns/columns*100}%`);token.style.setProperty('--top',`${Math.floor(index/columns)/rows*100}%`);const image=document.createElement('img');image.className='platform-mark';image.src=src;image.alt='';image.draggable=false;token.append(image);mosaic.append(token);return{token,name}});
-      
+
       const movesFor=()=>{const moves=[];board.forEach((shape,index)=>{if(!shape)return;const row=Math.floor(index/columns),col=index%columns;[[0,-1,'up'],[1,0,'right'],[0,1,'down'],[-1,0,'left']].forEach(([dc,dr,direction])=>{const nc=col+dc,nr=row+dr;if(nc>=0&&nc<columns&&nr>=0&&nr<rows){const to=nr*columns+nc;if(!board[to])moves.push({from:index,to,dc,dr,direction,shape})}})});return moves};
       const shiftOne=()=>{const moves=movesFor();if(!moves.length)return;const enteringLastColumn=moves.filter(move=>move.to%columns===columns-1),pool=enteringLastColumn.length&&Math.random()<.65?enteringLastColumn:moves,move=pool[Math.floor(Math.random()*pool.length)],token=move.shape.token,fromCol=move.from%columns,fromRow=Math.floor(move.from/columns),toCol=move.to%columns,toRow=Math.floor(move.to/columns),cellWidth=mosaic.clientWidth/columns,cellHeight=mosaic.clientHeight/rows;token.style.transition='none';token.style.setProperty('--left',`${toCol/columns*100}%`);token.style.setProperty('--top',`${toRow/rows*100}%`);token.style.transform=`translate(${(fromCol-toCol)*cellWidth}px,${(fromRow-toRow)*cellHeight}px)`;void token.offsetWidth;token.style.transition='';requestAnimationFrame(()=>{token.style.transform='translate(0px,0px)'});board[move.to]=move.shape;board[move.from]=null;};
   let timer = 0;
