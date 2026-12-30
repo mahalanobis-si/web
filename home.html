@@ -38,7 +38,7 @@
 
   .pill {
     display: inline-flex; align-items: center; height: 36px; padding: 0 16px; border: 0; border-radius: 999px;
-    background: #fff; color: #111216; font: 500 14px/1 var(--sans); white-space: nowrap; cursor: pointer;
+    background: #fff; color: #111216; font: 500 14px/1 var(--sans); white-space: nowrap; text-decoration: none; cursor: pointer;
     transition: background .15s;
   }
   .pill:hover { background: #e6e6e9; }
@@ -244,17 +244,6 @@
   .shape-token:is([data-platform="amazon-dynamodb"], [data-platform="azure-cosmos-db"], [data-platform="amazon-redshift"], [data-platform="servicenow"]) { background: #faf9f5; }
   .shape-token:is([data-platform="amazon-dynamodb"], [data-platform="azure-cosmos-db"], [data-platform="amazon-redshift"], [data-platform="servicenow"]) img { width: 78%; height: 78%; }
 
-  /* ---------- Get access dialog ---------- */
-  dialog { width: min(440px, calc(100vw - 32px)); padding: 28px; border: 0; border-radius: 20px; background: #141518; color: var(--ink); box-shadow: inset 0 0 0 1px var(--ring); }
-  dialog::backdrop { background: rgba(0,0,0,.66); }
-  dialog .head { display: flex; justify-content: space-between; align-items: center; }
-  dialog h2 { font-size: 24px; font-weight: 500; letter-spacing: -.03em; }
-  dialog .close { border: 0; background: none; padding: 6px 0; color: var(--ink-dim); font: 14px var(--sans); cursor: pointer; }
-  dialog .close:hover { color: var(--ink); }
-  dialog label { display: block; margin: 16px 0 6px; font-size: 14px; color: var(--ink-soft); }
-  dialog input { width: 100%; height: 44px; padding: 0 14px; border: 1px solid var(--ring); border-radius: 12px; background: rgba(255,255,255,.055); color: var(--ink); font: 16px var(--sans); }
-  dialog .msg { margin: 14px 0; }
-
   @media (max-width: 1180px) { .rubik-scene { --step: 82px; } }
   @media (max-width: 960px) {
     .stage, .row { grid-template-columns: minmax(0, 1fr); }
@@ -265,6 +254,7 @@
     .say { max-width: 24em; }
   }
   @media (max-width: 560px) { .rubik-scene { --step: 62px; } .hero .lead, .hero .body, footer p { font-size: 17px; } }
+  @media (max-width: 380px) { .signup { padding-left: 18px; } .signup .pill { padding: 0 14px; } .signup input { text-overflow: ellipsis; } }
   @media (prefers-reduced-motion: reduce) { .rubik-cube, .shape-token { transition: none; } }
 </style>
 </head>
@@ -276,7 +266,7 @@
       <svg viewBox="0 0 28 28" fill="none" aria-hidden="true"><ellipse cx="14" cy="14" rx="12" ry="5.5" transform="rotate(-28 14 14)" stroke="currentColor" stroke-width="1.5"/><circle cx="22.5" cy="21.5" r="2.3" fill="#ffb46b"/></svg>
       Mahalanobis
     </a>
-    <button class="pill" id="getAccess" type="button">Get access</button>
+    <a class="pill" id="getAccess" href="#access">Get access</a>
   </div>
 </header>
 
@@ -329,12 +319,12 @@
   </section>
 </main>
 
-<footer>
+<footer id="access">
   <div class="shell">
     <h2>Run it on your own data.</h2>
     <p>Install in your cloud. Get the data relationship and the semantic graph for your enterprise, and start receiving insights on what moved and why.</p>
     <form class="signup" id="signupForm" novalidate>
-      <input type="email" name="email" autocomplete="email" placeholder="Enter email" aria-label="Email" aria-describedby="signupMsg">
+      <input type="email" name="email" autocomplete="email" placeholder="Enter your business email" aria-label="Business email" aria-describedby="signupMsg">
       <input class="trap" name="_honey" tabindex="-1" autocomplete="off" aria-hidden="true">
       <button class="pill" type="submit">Get access</button>
     </form>
@@ -351,21 +341,9 @@
   </div>
 </footer>
 
-<dialog id="accessDialog" aria-labelledby="accessTitle">
-  <form id="accessForm" novalidate>
-    <div class="head"><h2 id="accessTitle">Get access</h2><button class="close" id="accessClose" type="button">Close</button></div>
-    <label for="aName">Name</label><input id="aName" name="fullname" autocomplete="name">
-    <label for="aEmail">Work email</label><input id="aEmail" name="email" type="email" autocomplete="email">
-    <label for="aCompany">Company</label><input id="aCompany" name="company" autocomplete="organization">
-    <input class="trap" name="_honey" tabindex="-1" autocomplete="off" aria-hidden="true">
-    <p class="msg" id="accessMsg" role="status"></p>
-    <button class="pill" id="accessSend" type="submit">Send request</button>
-  </form>
-</dialog>
-
 <script src="js/notification-cards.js"></script>
 
-<!-- Page: header line, Get access dialog, hero cards -->
+<!-- Page: header line, hero cards, Get access -->
 <script>
 // Calls fn(true) when the element scrolls into view and fn(false) when it leaves
 const whenVisible = (element, fn, threshold = .2) =>
@@ -386,50 +364,40 @@ const whenVisible = (element, fn, threshold = .2) =>
 
   const ENDPOINT = 'https://formsubmit.co/ajax/query@mahalanobis.si';
   const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
-  // Wires a form to the endpoint. read(field) returns { error } or the details to send.
-  const connect = (form, message, read) => {
-    const send = form.querySelector('[type="submit"]');
-    const say = (text, kind = '') => { message.textContent = text; message.className = 'msg ' + kind; };
-    form.addEventListener('submit', async event => {
-      event.preventDefault();
-      if (send.disabled) return;
-      const field = name => form.elements[name].value.trim();
-      const { error, ...details } = read(field);
-      if (error) return say(error, 'bad');
-      if (field('_honey')) return;
-      send.disabled = true;
-      say('Sending your request…');
-      try {
-        const response = await fetch(ENDPOINT, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({ ...details, _subject: 'Access request from ' + (details.company || details.email), _template: 'table', _captcha: 'false' })
-        });
-        const result = await response.json();
-        if (!response.ok || String(result.success) !== 'true') throw new Error(result.message);
-        form.reset();
-        say('Request sent. We will reply to ' + details.email + '.', 'good');
-      } catch {
-        say('Your request was not sent. Check your connection and try again.', 'bad');
-      }
-      send.disabled = false;
-    });
-    return say;
-  };
-
-  // Footer: email only
-  connect(document.getElementById('signupForm'), document.getElementById('signupMsg'), field =>
-    EMAIL.test(field('email')) ? { email: field('email') } : { error: 'Enter a valid email address.' });
-
-  // Header: dialog with name, email and company
-  const dialog = document.getElementById('accessDialog');
-  const say = connect(document.getElementById('accessForm'), document.getElementById('accessMsg'), field => {
-    const name = field('fullname'), email = field('email'), company = field('company');
-    return name && company && EMAIL.test(email) ? { name, email, company } : { error: 'Enter your name, a valid work email and your company.' };
+  const form = document.getElementById('signupForm'), message = document.getElementById('signupMsg');
+  const send = form.querySelector('[type="submit"]');
+  const say = (text, kind = '') => { message.textContent = text; message.className = 'msg ' + kind; };
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (send.disabled) return;
+    const field = name => form.elements[name].value.trim();
+    const email = field('email');
+    if (!EMAIL.test(email)) return say('Enter a valid email address.', 'bad');
+    if (field('_honey')) return;
+    send.disabled = true;
+    say('Sending your request…');
+    try {
+      const response = await fetch(ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ email, _subject: 'Access request from ' + email, _template: 'table', _captcha: 'false' })
+      });
+      const result = await response.json();
+      if (!response.ok || String(result.success) !== 'true') throw new Error(result.message);
+      form.reset();
+      say('Request sent. We will reply to ' + email + '.', 'good');
+    } catch {
+      say('Your request was not sent. Check your connection and try again.', 'bad');
+    }
+    send.disabled = false;
   });
-  document.getElementById('getAccess').addEventListener('click', () => { say(''); dialog.showModal(); });
-  document.getElementById('accessClose').addEventListener('click', () => dialog.close());
-  dialog.addEventListener('mousedown', event => { if (event.target === dialog) dialog.close(); });
+
+  // Header button: go to the footer form. The email box is focused only with a mouse, so phones don't open the keyboard
+  document.getElementById('getAccess').addEventListener('click', event => {
+    event.preventDefault();
+    document.getElementById('access').scrollIntoView({ behavior: still ? 'auto' : 'smooth' });
+    if (matchMedia('(pointer: fine)').matches) form.elements.email.focus({ preventScroll: true });
+  });
 })();
 </script>
 
