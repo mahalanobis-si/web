@@ -908,6 +908,10 @@ const whenVisible = (element, fn, threshold = .2) =>
   const TRAIL_END = 0.28;      // opacity just before it disappears
   const REST_MS = 2500;        // pause between crawls
   const HOVER_REST_MS = 700;   // shorter pause while tracing a hovered interaction
+  const AUTO_MS = 2000;        // how long each automatically picked node stays selected
+  const RESUME_MS = 600;       // pause after the pointer leaves a node before picking again
+  const PULSE_R = 5.5;         // radius of the selected node's circle, px
+  const PULSE_HZ = 0.6;        // how often each of its rings repeats, per second
   const HIT_RADIUS = 22;       // px around a node that counts as a hover
   const DIM = 0.3;             // brightness of everything else while hovering
   const TITLE_FONT = '500 13px "STK Bureau Sans", "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif';
@@ -1218,7 +1222,8 @@ const whenVisible = (element, fn, threshold = .2) =>
   const ctx = canvas.getContext('2d');
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let size = 0, dpr = 1, scale = 1;
-  let hovered = null, focus = null;  // focus = what the hovered node lights up
+  let hovered = null, focus = null;  // hovered by the pointer or picked automatically; focus = what it lights up
+  let pointing = false, nextPickAt = 0;
 
   const white = a => `rgba(255,255,255,${a})`;
   const snap = v => Math.round(v * dpr) / dpr;
@@ -1265,6 +1270,24 @@ const whenVisible = (element, fn, threshold = .2) =>
   const ease = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 
   /* ---------- Drawing ---------- */
+  // The selected node: an amber circle with a glow and two expanding rings, like the dot in the hero
+  function drawPulse(x, y) {
+    const t = clock / 1000, disc = r => { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); };
+    const glow = ctx.createRadialGradient(x, y, 0, x, y, PULSE_R * 3);
+    glow.addColorStop(0, 'rgba(255,180,107,.35)');
+    glow.addColorStop(1, 'rgba(255,180,107,0)');
+    ctx.fillStyle = glow; disc(PULSE_R * 3); ctx.fill();
+    ctx.strokeStyle = ctx.fillStyle = ACCENT;
+    ctx.lineWidth = 1.2;
+    for (const offset of [0, 0.5]) {
+      const ph = (t * PULSE_HZ + offset) % 1;
+      ctx.globalAlpha = (1 - ph) * 0.7;
+      disc(PULSE_R * (1 + ph * 1.8)); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = 1;
+    disc(PULSE_R * (1 + 0.1 * Math.sin(t * PULSE_HZ * Math.PI * 4))); ctx.fill();
+  }
   function draw() {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, size, size);
@@ -1295,8 +1318,7 @@ const whenVisible = (element, fn, threshold = .2) =>
       square(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, 5);
     }
     if (hovered) {
-      ctx.fillStyle = ACCENT;
-      square(hovered.x, hovered.y, hovered.s + 4);
+      drawPulse(hovered.x * scale, hovered.y * scale);
       if (!focus.labels) layoutLabels();
       drawLabels();
     }
@@ -1325,7 +1347,11 @@ const whenVisible = (element, fn, threshold = .2) =>
     const n = hovered, lines = cardLines(n);
     const w = Math.ceil(Math.max(...lines.map(([f, , s]) => width(f, s)))) + 24, h = 84;
     const nx = n.x * scale, ny = n.y * scale;
-    const dots = [...focus.lit].map(id => ({ x: nodes[id].x * scale - 6, y: nodes[id].y * scale - 6, w: 12, h: 12 }));
+    // Space to keep clear around each lit node; more around the selected one, for its rings
+    const dots = [...focus.lit].map(id => {
+      const r = id === n.id ? PULSE_R * 3 : 6;
+      return { x: nodes[id].x * scale - r, y: nodes[id].y * scale - r, w: r * 2, h: r * 2 };
+    });
     const clamp = (v, max) => snap(Math.max(0, Math.min(v, max)));
 
     // Card: the closest spot that hides no lit node, or as few as possible
@@ -1336,7 +1362,7 @@ const whenVisible = (element, fn, threshold = .2) =>
       const cost = dots.reduce((sum, d) => sum + overlap(box, d), 0) * 20 + gap;
       if (cost < least) { least = cost; card = box; }
     };
-    for (const x of [nx + 14, nx - 14 - w]) for (const y of [ny - h - 10, ny + 14]) consider(x, y);
+    for (const x of [nx + 18, nx - 18 - w]) for (const y of [ny - h - 10, ny + 14]) consider(x, y);
     for (let x = 0; x <= size - w; x += 12) for (let y = 0; y <= size - h; y += 12) consider(x, y);
 
     // Tags: first free spot around each node, moving outwards when it is crowded
@@ -1390,6 +1416,7 @@ const whenVisible = (element, fn, threshold = .2) =>
   function frame(now) {
     clock += Math.min(now - last, 50);   // no jumps after a stall
     last = now;
+    autoPick();
     advance();
     draw();
     raf = requestAnimationFrame(frame);
@@ -1416,6 +1443,20 @@ const whenVisible = (element, fn, threshold = .2) =>
     }
     if (!raf) draw();
   }
+  // Selects a random node as if it were hovered, never the same node or interaction twice in a row
+  function autoPick() {
+    if (pointing || clock < nextPickAt) return;
+    const options = nodes.filter(n => n.trips.length && !(hovered && (n === hovered || n.trips[0] === hovered.trips[0])));
+    nextPickAt = clock + AUTO_MS;
+    setHover(options[Math.floor(Math.random() * options.length)]);
+  }
+  // The pointer takes over while it is on a node; over empty space the automatic picks carry on
+  function point(n) {
+    if (!n && !pointing) return;
+    pointing = !!n;
+    if (!n) nextPickAt = clock + RESUME_MS;
+    setHover(n);
+  }
   function track(ev) {
     const r = canvas.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
     let best = null, bestD = HIT_RADIUS;
@@ -1423,12 +1464,12 @@ const whenVisible = (element, fn, threshold = .2) =>
       const d = Math.hypot(n.x * scale - x, n.y * scale - y);
       if (d < bestD) { bestD = d; best = n; }
     }
-    setHover(best);
+    point(best);
   }
   canvas.addEventListener('pointermove', track);
   canvas.addEventListener('pointerdown', track);
-  canvas.addEventListener('pointerleave', ev => { if (ev.pointerType === 'mouse') setHover(null); });
-  document.addEventListener('pointerdown', ev => { if (ev.target !== canvas) setHover(null); });
+  canvas.addEventListener('pointerleave', ev => { if (ev.pointerType === 'mouse') point(null); });
+  document.addEventListener('pointerdown', ev => { if (ev.target !== canvas) point(null); });
 
   function resize() {
     size = root.clientWidth;
