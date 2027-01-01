@@ -328,9 +328,9 @@
   <div class="shell">
     <h2>Run it on your own data.</h2>
     <p>Install in your cloud. Get the data relationship and the semantic graph for your enterprise, and start receiving insights on what moved and why.</p>
-    <form class="signup" id="signupForm" novalidate>
+    <form class="signup" id="signupForm" action="https://formsubmit.io/f/a771a0cb-05ca-4d83-9b3a-964dbd4286c0" method="post" novalidate>
       <input type="email" name="email" autocomplete="email" placeholder="Enter your business email" aria-label="Business email" aria-describedby="signupMsg">
-      <input class="trap" name="_honey" tabindex="-1" autocomplete="off" aria-hidden="true">
+      <input class="trap" id="businessEmail" tabindex="-1" autocomplete="off" aria-hidden="true">
       <button class="pill" type="submit">Get access</button>
     </form>
     <p class="msg" id="signupMsg" role="status"></p>
@@ -366,30 +366,24 @@ const whenVisible = (element, fn, threshold = .2) =>
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   whenVisible(host, visible => visible && !still ? cards.play() : cards.pause());
 
-  const ENDPOINT = 'https://formsubmit.co/ajax/query@mahalanobis.si';
   const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
   const form = document.getElementById('signupForm'), message = document.getElementById('signupMsg');
-  const send = form.querySelector('[type="submit"]');
   const say = (text, kind = '') => { message.textContent = text; message.className = 'msg ' + kind; };
+  const send = form.querySelector('[type="submit"]');
+  // Sent in the background so the visitor stays here. formsubmit.io does not let other sites read
+  // its reply ('no-cors'), so we can detect a failed connection but not a rejected request
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (send.disabled) return;
-    const field = name => form.elements[name].value.trim();
-    const email = field('email');
+    const email = form.elements.email.value.trim();
     if (!EMAIL.test(email)) return say('Enter a valid email address.', 'bad');
-    if (field('_honey')) return;
+    if (document.getElementById('businessEmail').value) return;
     send.disabled = true;
     say('Sending your request…');
     try {
-      const response = await fetch(ENDPOINT, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ email, _subject: 'Access request from ' + email, _template: 'table', _captcha: 'false' })
-      });
-      const result = await response.json();
-      if (!response.ok || String(result.success) !== 'true') throw new Error(result.message);
+      await fetch(form.action, { method: 'POST', mode: 'no-cors', body: new URLSearchParams({ email }) });
       form.reset();
-      say('Request sent. We will reply to ' + email + '.', 'good');
+      say('Thank you. We will reach out.', 'good');
     } catch {
       say('Your request was not sent. Check your connection and try again.', 'bad');
     }
